@@ -1,0 +1,25 @@
+# Build artifacts
+build/
+*.exe
+*.obj
+*.o
+*.exp
+*.lib
+*.pdb
+.vs/
+.vscode/
+
+# Profiler output
+ncu.txt
+ncu_out.txt
+
+# Local learning materials — not part of the published engine
+bootcamp/
+cuda_bootcamp/
+triton_kernels/
+reference/
+presentation/
+LEARN.md
+tests/phase1_progress.cpp
+tests/phase3_progress.cpp
+tests/scheduler_progress.cpp
