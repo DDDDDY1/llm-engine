@@ -53,8 +53,28 @@ ctest --test-dir build -C Release                   # tensor, KV cache, schedule
 ```
 
 Prints max abs error vs the CPU reference and achieved GFLOPS for the naive and tiled
-kernels. `run_sweep.ps1` sweeps sizes to show where working sets fall out of L2 and the
-tiled kernel's shared-memory reuse starts to pay.
+kernels. `run_sweep.ps1` sweeps sizes.
+
+### Results (RTX 4090, FP32, square M=N=K)
+
+| size  | naive GFLOPS | tiled GFLOPS | tiled/naive |
+|-------|-------------:|-------------:|------------:|
+| 512   | 4,579 | 4,077 | 0.89x |
+| 1024  | 4,694 | 4,144 | 0.88x |
+| 2048  | 5,071 | 4,458 | 0.88x |
+| 4096  | 5,200 | 4,627 | 0.89x |
+| 8192  | 3,641 | 4,223 | **1.16x** |
+| 16384 | 3,388 | 3,617 | 1.07x |
+
+The crossover is the L2 cache. One matrix's working set is `N² × 4` bytes: at N ≤ 4096
+(≤ 64 MB) it fits in the 4090's 72 MB L2, so the naive kernel's redundant global loads
+are mostly L2 hits and shared-memory tiling only adds `__syncthreads()` overhead. At
+N = 8192 (256 MB/matrix) the working set spills to DRAM: naive loses ~30% while the
+tiled kernel's explicit reuse holds — and tiling starts to win.
+
+Neither kernel is close to cuBLAS: with one output element per thread, both are limited
+by operand bandwidth per FLOP. Register tiling (a per-thread micro-tile) is the next
+step — see roadmap.
 
 ## Roadmap
 
