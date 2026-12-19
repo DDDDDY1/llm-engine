@@ -23,3 +23,10 @@ LEARN.md
 tests/phase1_progress.cpp
 tests/phase3_progress.cpp
 tests/scheduler_progress.cpp
+
+# Python
+__pycache__/
+*.pyc
+
+# Local interview drills (not part of the published engine)
+ml_round/
