@@ -4,6 +4,9 @@ project(llm_engine LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+# Sources are UTF-8 (comments use em dashes). MSVC on a CJK code page misreads them otherwise.
+add_compile_options($<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
+
 # CUDA is optional. Auto-detect unless the user forces it on/off.
 include(CheckLanguage)
 # Tri-state: AUTO (detect), ON (require), or OFF (disable).
@@ -27,32 +30,28 @@ if(NOT USE_CUDA STREQUAL "OFF")
     endif()
 endif()
 
-# ---- Tests (CPU-only, no CUDA needed) --------------------------------------
-add_executable(test_tensor tests/test_tensor.cpp)
-target_include_directories(test_tensor PRIVATE include)
-
-add_executable(test_kv_cache tests/test_kv_cache.cpp)
-target_include_directories(test_kv_cache PRIVATE include)
-
-add_executable(test_scheduler tests/test_scheduler.cpp)
-target_include_directories(test_scheduler PRIVATE include)
+# ---- C++ control-plane tests (CPU-only, no CUDA needed) ---------------------
+foreach(t test_tensor test_kv_cache test_scheduler test_serving_scheduler)
+    add_executable(${t} csrc/tests/${t}.cpp)
+    target_include_directories(${t} PRIVATE csrc/include)
+endforeach()
 
 # Per-exercise progress checkers (local learning aids; not shipped in the repo).
 foreach(checker phase1_progress phase3_progress scheduler_progress)
-    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/tests/${checker}.cpp)
-        add_executable(${checker} tests/${checker}.cpp)
-        target_include_directories(${checker} PRIVATE include)
+    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/csrc/tests/${checker}.cpp)
+        add_executable(${checker} csrc/tests/${checker}.cpp)
+        target_include_directories(${checker} PRIVATE csrc/include)
     endif()
 endforeach()
 
 # ---- CPU reference GEMM as a small library ---------------------------------
-add_library(gemm_cpu STATIC kernels/gemm_cpu.cpp)
-target_include_directories(gemm_cpu PRIVATE kernels)
+add_library(gemm_cpu STATIC cuda/gemm_cpu.cpp)
+target_include_directories(gemm_cpu PRIVATE cuda)
 
 # ---- CUDA targets ----------------------------------------------------------
 if(HAVE_CUDA)
-    add_executable(bench_gemm bench/bench_gemm.cu kernels/gemm.cu)
-    target_include_directories(bench_gemm PRIVATE include kernels)
+    add_executable(bench_gemm benchmarks/bench_gemm.cu cuda/gemm.cu)
+    target_include_directories(bench_gemm PRIVATE csrc/include cuda)
     target_compile_definitions(bench_gemm PRIVATE LT_WITH_CUDA)
     target_link_libraries(bench_gemm PRIVATE gemm_cpu)
     set_target_properties(bench_gemm PROPERTIES CUDA_SEPARABLE_COMPILATION ON)
@@ -61,8 +60,8 @@ if(HAVE_CUDA)
     # Optional local-only reference benchmark (reference/ is not shipped in the repo).
     option(BUILD_REFERENCE "Also build the reference-solution benchmark" OFF)
     if(BUILD_REFERENCE AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/reference/gemm.cu)
-        add_executable(bench_gemm_ref bench/bench_gemm.cu reference/gemm.cu reference/gemm_cpu.cpp)
-        target_include_directories(bench_gemm_ref PRIVATE include kernels)
+        add_executable(bench_gemm_ref benchmarks/bench_gemm.cu reference/gemm.cu reference/gemm_cpu.cpp)
+        target_include_directories(bench_gemm_ref PRIVATE csrc/include cuda)
         target_compile_definitions(bench_gemm_ref PRIVATE LT_WITH_CUDA)
         set_target_properties(bench_gemm_ref PROPERTIES CUDA_SEPARABLE_COMPILATION ON)
         message(STATUS "Reference benchmark (bench_gemm_ref) will be built")
@@ -73,3 +72,4 @@ enable_testing()
 add_test(NAME tensor COMMAND test_tensor)
 add_test(NAME kv_cache COMMAND test_kv_cache)
 add_test(NAME scheduler COMMAND test_scheduler)
+add_test(NAME serving_scheduler COMMAND test_serving_scheduler)

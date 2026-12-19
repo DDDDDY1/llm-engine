@@ -20,9 +20,9 @@ triton_kernels/
 reference/
 presentation/
 LEARN.md
-tests/phase1_progress.cpp
-tests/phase3_progress.cpp
-tests/scheduler_progress.cpp
+csrc/tests/phase1_progress.cpp
+csrc/tests/phase3_progress.cpp
+csrc/tests/scheduler_progress.cpp
 
 # Python
 __pycache__/
@@ -30,3 +30,10 @@ __pycache__/
 
 # Local interview drills (not part of the published engine)
 ml_round/
+
+# Python build outputs
+*.pyd
+*.so
+*.egg-info/
+build_v2/
+*.log

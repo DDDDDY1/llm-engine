@@ -17,8 +17,11 @@ Prefill (several prompts packed into one row):
 
 Decode (one new token per running sequence):
     query      the newest token of each sequence
-    keys       gathered from the cache through that sequence's block table, masked past context_len.
-    (A real engine runs a PagedAttention kernel that follows the block table inside the kernel.)
+    keys       read from the cache through that sequence's block table, masked past context_len.
+    Two backends, chosen with set_attention_backend():
+      "torch"   reference: gather the blocks into a dense (B, L, h_kv, d) tensor, then SDPA
+      "triton"  minivllm/kernels/paged_attention.py: follows the block table inside the kernel with an
+                online softmax, never materializing the gathered K/V (GPU only)
 """
 from __future__ import annotations
 
@@ -93,6 +96,7 @@ class LlamaAttention(nn.Module):
         # This layer's slice of the paged cache, (num_blocks, block_size, h_kv, d). Set by attach_kv_cache.
         self.k_cache: torch.Tensor | None = None
         self.v_cache: torch.Tensor | None = None
+        self.decode_backend = "torch"
 
     def forward(self, x: torch.Tensor, positions: torch.Tensor, meta: AttentionMetadata) -> torch.Tensor:
         N = x.shape[0]
@@ -113,6 +117,12 @@ class LlamaAttention(nn.Module):
             o = self._decode_attention(q, meta.block_tables, meta.context_lens)
         return self.o_proj(o.reshape(N, self.h * self.d))
 
+    def _decode_attention(self, q, block_tables, context_lens):
+        if self.decode_backend == "triton":
+            from .kernels.paged_attention import paged_decode_attention
+            return paged_decode_attention(q, self.k_cache, self.v_cache, block_tables, context_lens)
+        return self._decode_attention_torch(q, block_tables, context_lens)
+
     def _prefill_attention(self, q, k, v, cu_seqlens):
         """Packed prompts. Every sequence here starts at position 0 (no prefix caching, no chunked
         prefill), so the keys a query needs are exactly the tokens fed in this step and the cache
@@ -128,7 +138,7 @@ class LlamaAttention(nn.Module):
         o = F.scaled_dot_product_attention(q, k, v, attn_mask=mask)                        # (1, h, N, d)
         return o[0].transpose(0, 1)                                                        # (N, h, d)
 
-    def _decode_attention(self, q, block_tables, context_lens):
+    def _decode_attention_torch(self, q, block_tables, context_lens):
         """One query per sequence against everything that sequence has cached."""
         B, max_blocks = block_tables.shape
         bs = self.k_cache.shape[1]
@@ -206,6 +216,15 @@ class LlamaForCausalLM(nn.Module):
 
     def compute_logits(self, hidden: torch.Tensor) -> torch.Tensor:
         return self.lm_head(hidden).float()
+
+    def set_attention_backend(self, name: str) -> None:
+        """Decode attention: "torch" (reference, any device) or "triton" (paged kernel, CUDA only)."""
+        if name not in ("torch", "triton"):
+            raise ValueError(f"unknown attention backend {name!r}")
+        if name == "triton" and next(self.parameters()).device.type != "cuda":
+            raise ValueError("the triton backend needs the model on a CUDA device")
+        for layer in self.model.layers:
+            layer.self_attn.decode_backend = name
 
     # ---- KV cache ----------------------------------------------------------------------------------
     def attach_kv_cache(self, num_blocks: int, block_size: int) -> int:

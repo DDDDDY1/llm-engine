@@ -69,3 +69,7 @@ class BlockManager:
     def slot(self, seq: "Sequence", pos: int) -> int:
         """Physical slot of logical position pos."""
         return seq.block_table[pos // self.block_size] * self.block_size + pos % self.block_size
+
+    def slots(self, seq: "Sequence", begin: int, end: int) -> list[int]:
+        """Slots of positions [begin, end): one sequence's slot_mapping for a step."""
+        return [self.slot(seq, p) for p in range(begin, end)]

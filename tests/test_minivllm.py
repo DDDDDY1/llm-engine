@@ -1,7 +1,10 @@
 """Correctness checks for minivllm against Hugging Face transformers (the reference implementation).
 
-    pip install torch transformers safetensors
-    python -m pytest tests/test_minivllm.py -q        # or: python tests/test_minivllm.py
+    pip install -e ".[test]"                 # builds the C++ extension too
+    python -m pytest tests -q
+
+The engine-level tests run once per scheduler backend: "py" (minivllm/scheduler.py) and "cpp"
+(csrc/ via pybind11; skipped if the extension is not built).
 
 Uses HuggingFaceTB/SmolLM2-135M (Llama architecture, GQA 9q/3kv heads, 30 layers), downloaded on
 first run. Set MINIVLLM_MODEL to a local checkpoint directory to use another Llama-family model.
@@ -10,10 +13,17 @@ Runs on CPU in fp32 in about a minute.
 import os
 import sys
 
+import pytest
 import torch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+from minivllm import cpp_backend  # noqa: E402
 from minivllm import AttentionMetadata, BlockManager, EngineConfig, LLMEngine, LlamaForCausalLM, SamplingParams, Sequence  # noqa: E402
+
+BACKENDS = [
+    "py",
+    pytest.param("cpp", marks=pytest.mark.skipif(not cpp_backend.available(), reason="C++ extension not built")),
+]
 
 PROMPTS = [
     "The capital of France is",
@@ -123,8 +133,9 @@ def test_packed_prefill_matches_separate():
 
 
 # ---- 4. full engine, batched greedy generation == HF, token for token ---------------------------------
-def test_engine_greedy_matches_hf():
-    engine = LLMEngine(our_model(), EngineConfig(block_size=16, num_blocks=64), tokenizer())
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_engine_greedy_matches_hf(backend):
+    engine = LLMEngine(our_model(), EngineConfig(block_size=16, num_blocks=64, scheduler_backend=backend), tokenizer())
     out = engine.generate(PROMPTS, SamplingParams(max_tokens=MAX_NEW, ignore_eos=True))
     for o, ref, p in zip(out, reference_outputs(), PROMPTS):
         assert o["token_ids"] == ref, f"{p!r}: {o['token_ids']} != {ref}"
@@ -132,10 +143,11 @@ def test_engine_greedy_matches_hf():
 
 
 # ---- 5. a tiny KV pool forces preemption; recompute must reproduce the same tokens ----------------------
-def test_preemption_recompute_matches_hf():
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_preemption_recompute_matches_hf(backend):
     # block_size 4, 14 blocks = 56 slots. The four prompts need ~42 slots up front and ~90 at the end,
     # so running sequences must be evicted and recomputed partway through.
-    cfg = EngineConfig(block_size=4, num_blocks=14, max_num_seqs=4)
+    cfg = EngineConfig(block_size=4, num_blocks=14, max_num_seqs=4, scheduler_backend=backend)
     engine = LLMEngine(our_model(), cfg, tokenizer())
     out = engine.generate(PROMPTS, SamplingParams(max_tokens=MAX_NEW, ignore_eos=True))
     assert engine.scheduler.num_preemptions > 0, "pool was large enough that nothing was preempted"
@@ -144,10 +156,11 @@ def test_preemption_recompute_matches_hf():
 
 
 # ---- 6. continuous batching: a freed slot is refilled before the batch drains --------------------------
-def test_continuous_batching_refills_slots():
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_continuous_batching_refills_slots(backend):
     # Two slots, four requests. The short one (2 tokens) finishes early; with static batching the third
     # request would wait for the long one (12 tokens). Here it must be admitted as soon as the slot frees.
-    cfg = EngineConfig(block_size=16, num_blocks=64, max_num_seqs=2)
+    cfg = EngineConfig(block_size=16, num_blocks=64, max_num_seqs=2, scheduler_backend=backend)
     engine = LLMEngine(our_model(), cfg, tokenizer())
     lens = [2, MAX_NEW, MAX_NEW, MAX_NEW]
     seqs = [engine.add_request(p, SamplingParams(max_tokens=n, ignore_eos=True)) for p, n in zip(PROMPTS, lens)]
@@ -165,14 +178,4 @@ def test_continuous_batching_refills_slots():
 
 
 if __name__ == "__main__":
-    tests = [v for k, v in dict(globals()).items() if k.startswith("test_")]
-    failed = 0
-    for t in tests:
-        try:
-            t()
-            print(f"PASS  {t.__name__}")
-        except AssertionError as e:
-            failed += 1
-            print(f"FAIL  {t.__name__}: {e}")
-    print("ALL PASS" if not failed else f"{failed} FAILED")
-    sys.exit(1 if failed else 0)
+    sys.exit(pytest.main([__file__, "-q"]))

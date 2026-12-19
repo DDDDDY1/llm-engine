@@ -42,8 +42,16 @@ class LLMEngine:
         self.tokenizer = tokenizer
         self.device = next(model.parameters()).device
         self.kv_bytes = model.attach_kv_cache(self.cfg.num_blocks, self.cfg.block_size)
-        self.block_manager = BlockManager(self.cfg.num_blocks, self.cfg.block_size)
-        self.scheduler = Scheduler(self.cfg, self.block_manager, model.cfg.eos_token_id)
+        model.set_attention_backend(self.cfg.attention_backend)
+        if self.cfg.scheduler_backend == "cpp":        # C++ control plane via pybind11 (csrc/)
+            from .cpp_backend import CppScheduler
+            self.scheduler = CppScheduler(self.cfg, model.cfg.eos_token_id)
+            self.block_manager = self.scheduler.bm
+        elif self.cfg.scheduler_backend == "py":       # pure-Python reference with the same policy
+            self.block_manager = BlockManager(self.cfg.num_blocks, self.cfg.block_size)
+            self.scheduler = Scheduler(self.cfg, self.block_manager, model.cfg.eos_token_id)
+        else:
+            raise ValueError(f"unknown scheduler_backend {self.cfg.scheduler_backend!r}")
         self.generator = torch.Generator(device=self.device).manual_seed(seed)
         self.stats = StepStats()
 
@@ -87,7 +95,7 @@ class LLMEngine:
             n = len(s)
             ids += s.token_ids
             pos += range(n)                                                    # positions restart per sequence
-            slots += [self.block_manager.slot(s, p) for p in range(n)]
+            slots += self.block_manager.slots(s, 0, n)
             cu.append(cu[-1] + n)
         t = lambda x: torch.tensor(x, dtype=torch.long, device=self.device)
         cu_t = t(cu)

@@ -53,11 +53,15 @@ class EngineConfig:
     num_blocks              size of the physical block pool, fixed at startup; this is the memory budget
     max_num_seqs            cap on sequences in one batch
     max_num_batched_tokens  cap on tokens in one prefill step (the prefill "token budget")
+    scheduler_backend       "py" (minivllm/scheduler.py) or "cpp" (csrc/ via pybind11); same policy
+    attention_backend       decode attention: "torch" (reference) or "triton" (paged kernel, CUDA only)
     """
     block_size: int = 16
     num_blocks: int = 256
     max_num_seqs: int = 16
     max_num_batched_tokens: int = 2048
+    scheduler_backend: str = "py"
+    attention_backend: str = "torch"
 
 
 @dataclass

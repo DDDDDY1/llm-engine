@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=64", "wheel", "pybind11>=2.11"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "minivllm"
+version = "0.2.0"
+description = "A small LLM serving engine: C++ paged-KV control plane, PyTorch model runner, Triton paged attention"
+requires-python = ">=3.10"
+dependencies = ["torch>=2.1", "safetensors", "transformers>=4.40", "huggingface_hub"]
+
+[project.optional-dependencies]
+test = ["pytest"]
+gpu = ["triton"]
+
+[tool.setuptools]
+packages = ["minivllm", "minivllm.kernels"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

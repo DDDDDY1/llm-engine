@@ -36,9 +36,14 @@ class Scheduler:
         self.num_preemptions = 0
 
     def add(self, seq: Sequence) -> None:
-        worst = self.bm.blocks_needed(seq.prompt_len + seq.params.max_tokens)
+        longest = seq.prompt_len + seq.params.max_tokens
+        worst = self.bm.blocks_needed(longest)
         if worst > self.bm.num_blocks:
             raise ValueError(f"request needs up to {worst} blocks but the pool has {self.bm.num_blocks}")
+        # A preempted sequence is re-prefilled over ALL its tokens, so it must fit the prefill budget at
+        # its longest, or it could never be re-admitted (vLLM v0 requires max_num_batched_tokens >= max_model_len).
+        if longest > self.cfg.max_num_batched_tokens:
+            raise ValueError(f"prompt + max_tokens = {longest} exceeds max_num_batched_tokens = {self.cfg.max_num_batched_tokens}")
         self.waiting.append(seq)
 
     def has_work(self) -> bool:
